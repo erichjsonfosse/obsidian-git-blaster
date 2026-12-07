@@ -103,11 +103,13 @@ export default class GitBlasterPlugin extends Plugin {
     const now = new Date();
     const datetime = now.toISOString().replace('T', ' ').substring(0, 19);
     const hostname = os.hostname() || 'local';
+    const vaultName = this.app.vault.getName() || 'Vault';
 
     return template
       .replace(/{{datetime}}/g, datetime)
       .replace(/{{num_files}}/g, String(filesCount))
-      .replace(/{{hostname}}/g, hostname);
+      .replace(/{{hostname}}/g, hostname)
+      .replace(/{{vault_name}}/g, vaultName);
   }
 
   async runSyncPipeline(customMsg?: string): Promise<void> {
@@ -203,7 +205,8 @@ export default class GitBlasterPlugin extends Plugin {
         if (hasModified) {
           execFileSync('git', ['add', '.'], { cwd: vaultPath, timeout: 10000 });
           const nowStr = new Date().toISOString().replace('T', ' ').substring(0, 19);
-          execFileSync('git', ['commit', '-m', `Vault backup on close: ${nowStr}`], { cwd: vaultPath, timeout: 10000 });
+          const vaultName = this.app.vault.getName() || 'Vault';
+          execFileSync('git', ['commit', '-m', `${vaultName} backup on close: ${nowStr}`], { cwd: vaultPath, timeout: 10000 });
         }
         execFileSync('git', ['push', this.settings.remoteName, this.settings.branchName], { cwd: vaultPath, timeout: 10000 });
         console.log('Git Blaster: Sync on exit completed.');

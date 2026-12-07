@@ -96,7 +96,7 @@ export class GitBlasterSettingTab extends PluginSettingTab {
 
     new Setting(containerEl)
       .setName('Commit Message Template')
-      .setDesc('Format for auto-backups. Supported placeholders: {{datetime}}, {{num_files}}, {{hostname}}')
+      .setDesc('Format for auto-backups. Supported placeholders: {{datetime}}, {{num_files}}, {{hostname}}, {{vault_name}}')
       .addText(cb => {
         cb.setValue(this.plugin.settings.commitMessageTemplate)
           .onChange(async (val) => {
