@@ -21,7 +21,7 @@ export class GitManager {
 
   async hasChanges(): Promise<boolean> {
     try {
-      const out = await this.execCommand(['status', '--porcelain']);
+      const out = await this.execCommand(['status', '--porcelain', '--', '.']);
       return out.length > 0;
     } catch (err) {
       console.error('Git Blaster: Error checking status', err);
@@ -31,7 +31,7 @@ export class GitManager {
 
   async getModifiedFilesCount(): Promise<number> {
     try {
-      const out = await this.execCommand(['status', '--porcelain']);
+      const out = await this.execCommand(['status', '--porcelain', '--', '.']);
       if (!out) return 0;
       return out.split('\n').filter(line => line.trim().length > 0).length;
     } catch {

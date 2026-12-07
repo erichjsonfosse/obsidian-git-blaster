@@ -6,7 +6,7 @@ export const DEFAULT_SETTINGS: GitBlasterSettings = {
   debounceSeconds: 5,
   pullBeforeSync: true,
   pullStrategy: 'rebase',
-  commitMessageTemplate: 'Vault backup: {{datetime}} - {{num_files}} files changed',
+  commitMessageTemplate: '{{vault_name}} backup: {{datetime}} - {{num_files}} files changed',
   remoteName: 'origin',
   branchName: 'main',
 };

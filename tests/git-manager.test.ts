@@ -65,4 +65,17 @@ describe('GitManager', () => {
     assert.strictEqual(result.conflict, false);
     assert.strictEqual(result.offline, true);
   });
+
+  it('ignores uncommitted changes in sibling directories outside the vault path', async () => {
+    const vaultDir = path.join(testDir, 'vault-a');
+    const siblingDir = path.join(testDir, 'vault-b');
+    fs.mkdirSync(vaultDir, { recursive: true });
+    fs.mkdirSync(siblingDir, { recursive: true });
+
+    fs.writeFileSync(path.join(siblingDir, 'outside.md'), 'Sibling vault change');
+
+    const vaultGit = new GitManager(vaultDir);
+    assert.strictEqual(await vaultGit.hasChanges(), false);
+    assert.strictEqual(await vaultGit.getModifiedFilesCount(), 0);
+  });
 });
