@@ -5,6 +5,7 @@ import { GitBlasterSettings } from './interfaces/git-blaster-settings';
 import { DEFAULT_SETTINGS } from './constants';
 import { GitBlasterSettingTab } from './settings-tab';
 import { CustomCommitModal } from './custom-commit-modal';
+import { StatusTracker, StatusState } from './status-tracker';
 import * as os from 'os';
 
 export default class GitBlasterPlugin extends Plugin {
@@ -12,6 +13,7 @@ export default class GitBlasterPlugin extends Plugin {
   readonly gitManager: GitManager;
   readonly scheduler: GitScheduler;
   readonly statusBarItem: HTMLElement;
+  readonly statusTracker: StatusTracker;
 
   async onload() {
     console.log('Git Blaster loading...');
@@ -27,21 +29,25 @@ export default class GitBlasterPlugin extends Plugin {
     );
 
     (this as any).statusBarItem = this.addStatusBarItem();
-    this.updateStatusBar('idle');
+    (this as any).statusTracker = new StatusTracker(
+      () => this.gitManager.hasChanges(),
+      (badgeText) => this.statusBarItem.setText(badgeText)
+    );
+    void this.statusTracker.initialize();
 
     this.addSettingTab(new GitBlasterSettingTab(this.app, this));
 
     this.registerEvent(
-      this.app.vault.on('modify', () => this.scheduler.triggerFileChangeEvent())
+      this.app.vault.on('modify', () => this.handleVaultFileEvent())
     );
     this.registerEvent(
-      this.app.vault.on('create', () => this.scheduler.triggerFileChangeEvent())
+      this.app.vault.on('create', () => this.handleVaultFileEvent())
     );
     this.registerEvent(
-      this.app.vault.on('delete', () => this.scheduler.triggerFileChangeEvent())
+      this.app.vault.on('delete', () => this.handleVaultFileEvent())
     );
     this.registerEvent(
-      this.app.vault.on('rename', () => this.scheduler.triggerFileChangeEvent())
+      this.app.vault.on('rename', () => this.handleVaultFileEvent())
     );
 
     this.scheduler.startIntervalTimer();
@@ -71,6 +77,7 @@ export default class GitBlasterPlugin extends Plugin {
 
   onunload() {
     console.log('Git Blaster unloading...');
+    this.statusTracker.cleanup();
     this.scheduler.cleanup();
     this.runFinalShutdownSync();
   }
@@ -83,25 +90,13 @@ export default class GitBlasterPlugin extends Plugin {
     await this.saveData(this.settings);
   }
 
-  updateStatusBar(state: 'idle' | 'syncing' | 'synced' | 'offline' | 'conflict') {
-    let icon = '💤';
-    let text = 'Git: Idle';
+  private handleVaultFileEvent() {
+    this.statusTracker.notifyVaultChange();
+    this.scheduler.triggerFileChangeEvent();
+  }
 
-    if (state === 'syncing') {
-      icon = '🔄';
-      text = 'Git: Syncing...';
-    } else if (state === 'synced') {
-      icon = '✅';
-      text = 'Git: Synced';
-    } else if (state === 'offline') {
-      icon = '⚠️';
-      text = 'Git: Push pending';
-    } else if (state === 'conflict') {
-      icon = '❌';
-      text = 'Git: Conflict!';
-    }
-
-    this.statusBarItem.setText(`${icon} ${text}`);
+  updateStatusBar(state: StatusState) {
+    this.statusTracker.setState(state);
   }
 
   private formatCommitMessage(template: string, filesCount: number): string {
@@ -161,7 +156,7 @@ export default class GitBlasterPlugin extends Plugin {
       if (!unpushed) {
         console.log('Git Blaster: Vault up-to-date. Sync complete.');
         new Notice('Git Blaster: Synchronization Complete!');
-        this.updateStatusBar('synced');
+        await this.statusTracker.completeSync();
         return;
       }
 
@@ -170,7 +165,7 @@ export default class GitBlasterPlugin extends Plugin {
 
       if (pushResult.success) {
         new Notice('Git Blaster: Synchronization Complete!');
-        this.updateStatusBar('synced');
+        await this.statusTracker.completeSync();
       } else {
         if (pushResult.offline) {
           new Notice('Git Blaster: Offline. Changes committed locally; sync pending connection.');
@@ -183,7 +178,7 @@ export default class GitBlasterPlugin extends Plugin {
     } catch (err: any) {
       console.error('Git Blaster sync failed unexpectedly', err);
       new Notice('Git Blaster encountered an error. Check developer logs.');
-      this.updateStatusBar('idle');
+      await this.statusTracker.recoverFromError();
     }
   }
 
