@@ -31,6 +31,8 @@ export class StatusTracker {
   private coalesceTimer: NodeJS.Timeout | null = null;
   private isChecking = false;
   private recheckNeeded = false;
+  private transitionId = 0;
+  private changeSeq = 0;
   private disposed = false;
 
   constructor(
@@ -57,6 +59,7 @@ export class StatusTracker {
       return;
     }
 
+    this.changeSeq++;
     this.clearCoalesceTimer();
     this.coalesceTimer = setTimeout(() => {
       this.coalesceTimer = null;
@@ -69,8 +72,11 @@ export class StatusTracker {
       return;
     }
 
-    if (state === 'syncing') {
+    this.transitionId++;
+
+    if (this.isStateProtected(state)) {
       this.clearCoalesceTimer();
+      this.recheckNeeded = false;
     }
 
     if (state === 'synced') {
@@ -85,13 +91,18 @@ export class StatusTracker {
       return;
     }
 
+    const idAtStart = ++this.transitionId;
+    const changeSeqAtStart = this.changeSeq;
     this.hasSyncedOnce = true;
     const dirty = await this.safeCheckChanges();
-    if (this.disposed) {
+    if (this.disposed || this.transitionId !== idAtStart) {
       return;
     }
 
     this.applyState(dirty ? 'pending' : 'synced');
+    if (!dirty && this.changeSeq !== changeSeqAtStart && this.coalesceTimer === null) {
+      void this.runBackgroundCheck();
+    }
   }
 
   async recoverFromError(): Promise<void> {
@@ -99,12 +110,17 @@ export class StatusTracker {
       return;
     }
 
+    const idAtStart = ++this.transitionId;
+    const changeSeqAtStart = this.changeSeq;
     const dirty = await this.safeCheckChanges();
-    if (this.disposed) {
+    if (this.disposed || this.transitionId !== idAtStart) {
       return;
     }
 
     this.applyState(dirty ? 'pending' : 'idle');
+    if (!dirty && this.changeSeq !== changeSeqAtStart && this.coalesceTimer === null) {
+      void this.runBackgroundCheck();
+    }
   }
 
   cleanup(): void {
@@ -112,12 +128,12 @@ export class StatusTracker {
     this.clearCoalesceTimer();
   }
 
+  private isStateProtected(state: StatusState): boolean {
+    return state === 'syncing' || state === 'conflict' || state === 'offline';
+  }
+
   private isProtectedState(): boolean {
-    return (
-      this.currentState === 'syncing' ||
-      this.currentState === 'conflict' ||
-      this.currentState === 'offline'
-    );
+    return this.isStateProtected(this.currentState);
   }
 
   private clearCoalesceTimer(): void {
@@ -160,10 +176,15 @@ export class StatusTracker {
     try {
       do {
         this.recheckNeeded = false;
+        const idBeforeCheck = this.transitionId;
         const dirty = await this.safeCheckChanges();
 
         if (this.disposed || this.isProtectedState()) {
           return;
+        }
+
+        if (this.transitionId !== idBeforeCheck) {
+          continue;
         }
 
         if (dirty) {

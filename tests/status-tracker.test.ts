@@ -222,4 +222,123 @@ describe('StatusTracker', () => {
     await wait(40);
     assert.strictEqual(renderCount, countBeforeCleanup);
   });
+
+  it('discards stale pre-sync checkChanges result if sync starts and finishes before it resolves', async () => {
+    let callCount = 0;
+    let resolveInitCheck!: (val: boolean) => void;
+    const states: StatusState[] = [];
+
+    const tracker = new StatusTracker(
+      () => {
+        callCount++;
+        if (callCount === 1) {
+          return new Promise<boolean>((r) => { resolveInitCheck = r; });
+        }
+        return Promise.resolve(false);
+      },
+      (_text, state) => states.push(state),
+      { coalesceMs: 15 }
+    );
+
+    const initPromise = tracker.initialize();
+    tracker.setState('syncing');
+    await tracker.completeSync();
+    assert.strictEqual(tracker.getState(), 'synced');
+
+    // Stale pre-sync check resolves dirty=true after sync already completed cleanly
+    resolveInitCheck(true);
+    await initPromise;
+
+    assert.strictEqual(tracker.getState(), 'synced');
+    assert.deepStrictEqual(states, ['idle', 'syncing', 'synced']);
+    tracker.cleanup();
+  });
+
+  it('does not overwrite a new syncing state if setState("syncing") runs while completeSync awaits checkChanges', async () => {
+    let resolveCompletionCheck!: (val: boolean) => void;
+    const states: StatusState[] = [];
+
+    const tracker = new StatusTracker(
+      () => new Promise<boolean>((r) => { resolveCompletionCheck = r; }),
+      (_text, state) => states.push(state),
+      { coalesceMs: 15 }
+    );
+
+    tracker.setState('syncing');
+    const completePromise = tracker.completeSync();
+
+    // Another sync starts before completeSync's checkChanges settles
+    tracker.setState('syncing');
+    resolveCompletionCheck(false);
+    await completePromise;
+
+    assert.strictEqual(tracker.getState(), 'syncing');
+    assert.deepStrictEqual(states, ['syncing']);
+    tracker.cleanup();
+  });
+
+  it('re-checks working tree if vault change coalesces while completeSync is awaiting a slow checkChanges', async () => {
+    let callCount = 0;
+    let resolveSlowCompletionCheck!: (val: boolean) => void;
+
+    const tracker = new StatusTracker(
+      () => {
+        callCount++;
+        if (callCount === 1) {
+          return new Promise<boolean>((r) => { resolveSlowCompletionCheck = r; });
+        }
+        return Promise.resolve(true);
+      },
+      () => {},
+      { coalesceMs: 15 }
+    );
+
+    tracker.setState('syncing');
+    const completePromise = tracker.completeSync();
+
+    // Vault edit arrives and its coalesce timer elapses while completeSync is still awaiting call #1
+    tracker.notifyVaultChange();
+    await wait(25);
+
+    // Call #1 (snapshotted before the edit) resolves clean (false)
+    resolveSlowCompletionCheck(false);
+    await completePromise;
+    await wait(10);
+
+    assert.strictEqual(callCount, 2);
+    assert.strictEqual(tracker.getState(), 'pending');
+    tracker.cleanup();
+  });
+
+  it('handles rejected checkChanges promises safely and suppresses renders from in-flight checks after cleanup', async () => {
+    let resolveInFlight!: (val: boolean) => void;
+    let shouldReject = true;
+    const renders: StatusState[] = [];
+
+    const tracker = new StatusTracker(
+      () => {
+        if (shouldReject) {
+          return Promise.reject(new Error('git status failed'));
+        }
+        return new Promise<boolean>((r) => { resolveInFlight = r; });
+      },
+      (_text, state) => renders.push(state),
+      { coalesceMs: 15 }
+    );
+
+    await assert.doesNotReject(() => tracker.initialize());
+    assert.strictEqual(tracker.getState(), 'idle');
+
+    shouldReject = false;
+    renders.length = 0;
+    tracker.notifyVaultChange();
+    await wait(25);
+
+    // Check is now in-flight; unload plugin before it resolves
+    tracker.cleanup();
+    resolveInFlight(true);
+    await wait(10);
+
+    assert.deepStrictEqual(renders, []);
+  });
 });
